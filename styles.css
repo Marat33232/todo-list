@@ -1,0 +1,110 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  color: #20192d;
+  background: #f3eff8;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  min-block-size: 100vh;
+  margin: 0;
+  padding: clamp(2rem, 9vw, 6rem) clamp(0.75rem, 4vw, 2rem) 2rem;
+  background: radial-gradient(ellipse at 50% 0%, #fbf8ff, transparent 75%);
+}
+
+.task-panel {
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 5vw, 2.5rem);
+  border: 1px solid #e0d7eb;
+  border-block-start: 4px solid #673bb0;
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 1rem 3rem #38245010;
+}
+
+h1 {
+  margin: 0 0 1.75rem;
+  font-size: clamp(1.875rem, 5vw, 2.75rem);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.task-form label {
+  display: block;
+  margin-block-end: 0.5rem;
+  font-weight: 600;
+}
+
+.task-form__controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+}
+
+.task-form input,
+.task-form button {
+  min-block-size: 3rem;
+  border: 1px solid;
+  border-radius: 0.625rem;
+  font: inherit;
+}
+
+.task-form input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.625rem 0.75rem;
+  border-color: #8d819c;
+  color: inherit;
+  background: #fff;
+}
+
+.task-form button {
+  padding: 0.625rem 1.125rem;
+  border-color: transparent;
+  color: #fff;
+  background: #5c329f;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.task-form button:hover {
+  background: #48247f;
+}
+
+.task-form :focus-visible {
+  outline: 3px solid #673bb0;
+  outline-offset: 3px;
+}
+
+.task-list {
+  margin-block-start: 1.5rem;
+  padding: 1.25rem 1rem;
+  border: 1px dashed #b6a5ca;
+  border-radius: 0.75rem;
+  color: #5b506b;
+  background: #f8f5fc;
+  text-align: center;
+}
+
+.task-list__items,
+.task-list p {
+  margin: 0;
+}
+
+.task-list__items {
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 32rem) {
+  .task-form__controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

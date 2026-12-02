@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Список задач</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="task-panel">
+      <h1>Список задач</h1>
+
+      <form class="task-form">
+        <label for="task-title">Название задачи</label>
+        <div class="task-form__controls">
+          <input id="task-title" type="text">
+          <button type="button">Добавить</button>
+        </div>
+      </form>
+
+      <section class="task-list" aria-label="Задачи">
+        <ul class="task-list__items" role="list"></ul>
+        <p>Пока задач нет. Введите название первой задачи.</p>
+      </section>
+    </main>
+  </body>
+</html>
