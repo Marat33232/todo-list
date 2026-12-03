@@ -1,11 +1,12 @@
 const taskStorage = (() => {
   const key = 'task-list.tasks';
   const maxGroups = 10;
+  const maxTrash = 1000;
   const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const reservedNames = ['все группы', 'без группы'];
 
   function empty() {
-    return { version: 2, groups: [], tasks: [] };
+    return { version: 2, groups: [], tasks: [], trash: [] };
   }
 
   function nameKey(name) {
@@ -33,7 +34,7 @@ const taskStorage = (() => {
 
   function isCurrentState(state) {
     if (state?.version !== 2 || !Array.isArray(state.groups) || !Array.isArray(state.tasks)
-        || state.groups.length > maxGroups) {
+        || !Array.isArray(state.trash) || state.groups.length > maxGroups || state.trash.length > maxTrash) {
       return false;
     }
 
@@ -48,14 +49,15 @@ const taskStorage = (() => {
       names.add(nameKey(group.name));
     }
 
-    const taskIdsByGroup = new Map([...groupIds].map(id => [id, new Set()]));
-    for (const task of state.tasks) {
-      if (!isTaskRecord(task) || !groupIds.has(task.groupId)) {
-        return false;
+    // Older clients can import a record still in the trash. Each list must stay unique.
+    for (const records of [state.tasks, state.trash]) {
+      const taskIdsByGroup = new Map([...groupIds].map(id => [id, new Set()]));
+      for (const task of records) {
+        if (!isTaskRecord(task) || !groupIds.has(task.groupId)) return false;
+        const taskIds = taskIdsByGroup.get(task.groupId);
+        if (taskIds.has(task.id)) return false;
+        taskIds.add(task.id);
       }
-      const taskIds = taskIdsByGroup.get(task.groupId);
-      if (taskIds.has(task.id)) return false;
-      taskIds.add(task.id);
     }
     return true;
   }
@@ -92,7 +94,8 @@ const taskStorage = (() => {
       return { status: 'ready', state: { ...empty(), tasks }, needsMigration: true, raw };
     }
 
-    if (isCurrentState(stored)) return { status: 'ready', state: stored, raw };
+    const state = stored?.version === 2 && !Object.hasOwn(stored, 'trash') ? { ...stored, trash: [] } : stored;
+    if (isCurrentState(state)) return { status: 'ready', state, raw };
     return { status: 'corrupt', raw };
   }
 
@@ -106,5 +109,5 @@ const taskStorage = (() => {
     });
   }
 
-  return { empty, read, write, createId, isTaskRecord, maxGroups, validGroupName, nameKey };
+  return { empty, read, write, createId, isTaskRecord, maxGroups, maxTrash, validGroupName, nameKey };
 })();

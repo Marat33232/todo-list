@@ -22,6 +22,13 @@ const retryButton = byId('retry-load');
 const resetButton = byId('reset-tasks');
 const operationStatus = byId('operation-status');
 const removedDraft = byId('removed-task-draft');
+const trashButton = byId('toggle-trash');
+const trashPanel = byId('trash-panel');
+const trashSearch = byId('trash-search');
+const trashItems = byId('trash-items');
+const trashEmpty = byId('trash-empty');
+const trashError = byId('trash-error');
+const trashRowTemplate = byId('trash-row-template');
 
 const transferPanel = byId('transfer-panel');
 const transferError = byId('transfer-error');
@@ -177,6 +184,55 @@ function renderTasks() {
   taskRows.replaceChildren(sections);
 }
 
+function renderTrash() {
+  if (trashPanel.hidden) return;
+  const query = trashSearch.value.trim().toLowerCase();
+  const records = state.trash.filter(task => task.title.toLowerCase().includes(query));
+  const rows = document.createDocumentFragment();
+  for (const [position, task] of records.entries()) {
+    const row = trashRowTemplate.content.firstElementChild.cloneNode(true);
+    const title = row.querySelector('.task-list__title');
+    const detail = row.querySelector('.trash-task-detail');
+    const restore = row.querySelector('.restore-task');
+    const purge = row.querySelector('.purge-task');
+    title.textContent = task.title;
+    row.classList.toggle('is-completed', task.completed);
+    detail.textContent = groupLabel(task.groupId) + ' · ' + (task.completed ? 'Выполнена' : 'Активна');
+    restore.setAttribute('aria-label', 'Восстановить задачу «' + task.title + '»');
+    purge.setAttribute('aria-label', 'Удалить навсегда задачу «' + task.title + '»');
+    restore.addEventListener('click', () => removeFromTrash(task, true, position));
+    purge.addEventListener('click', () => removeFromTrash(task, false, position));
+    rows.append(row);
+  }
+  trashItems.replaceChildren(rows);
+  if (records.length) {
+    trashEmpty.textContent = '';
+  } else {
+    trashEmpty.textContent = state.trash.length ? 'Ничего не найдено.' : 'Корзина пуста.';
+  }
+}
+
+async function removeFromTrash(task, restore, position) {
+  if (!canEdit || writing || mustRefresh) return;
+  if (!restore && !window.confirm('Удалить эту задачу навсегда?')) return;
+  const trash = state.trash.filter(item => item !== task);
+  const alreadyActive = restore && state.tasks.some(item => rowKey(item) === rowKey(task));
+  const addBack = restore && !alreadyActive;
+  const tasks = addBack ? [...state.tasks, task] : state.tasks;
+  if (!await saveState({ ...state, trash, tasks }, { error: trashError })) return;
+
+  if (addBack) renderTasks();
+  renderTrash();
+  renderImportPreview();
+  operationStatus.textContent = alreadyActive ? 'Задача уже в списке. Сохранена текущая версия.'
+    : restore ? 'Задача восстановлена.' : 'Задача удалена навсегда.';
+  if (!trashPanel.hidden) {
+    const row = trashItems.children[position] ?? trashItems.lastElementChild;
+    const selector = restore ? '.restore-task' : '.purge-task';
+    (row?.querySelector(selector) ?? trashSearch).focus();
+  }
+}
+
 function restoreRowFocus(task, selector, oldPosition) {
   const rows = Array.from(taskRows.querySelectorAll('[data-task-key]'));
   const sameRow = rows.find(row => row.dataset.taskKey === rowKey(task));
@@ -210,9 +266,9 @@ function createTaskRow(task) {
     editButton.focus();
   }
 
-  async function applyTasks(nextTasks, focusSelector, error = storageMessage) {
+  async function applyTasks(nextState, focusSelector, error = storageMessage) {
     const position = Array.from(taskRows.querySelectorAll('[data-task-key]')).indexOf(row);
-    if (!await saveState({ ...state, tasks: nextTasks }, { error })) return false;
+    if (!await saveState(nextState, { error })) return false;
     renderTasks();
     renderImportPreview();
     restoreRowFocus(task, focusSelector, position);
@@ -222,8 +278,8 @@ function createTaskRow(task) {
   checkbox.addEventListener('change', async () => {
     const completed = checkbox.checked;
     checkbox.checked = task.completed;
-    const nextTasks = state.tasks.map(item => item === task ? { ...task, completed } : item);
-    await applyTasks(nextTasks, 'input[type=checkbox]');
+    const tasks = state.tasks.map(item => item === task ? { ...task, completed } : item);
+    await applyTasks({ ...state, tasks }, 'input[type=checkbox]');
   });
   editButton.addEventListener('click', () => {
     const openEditor = taskRows.querySelector('.task-edit:not([hidden])');
@@ -246,11 +302,23 @@ function createTaskRow(task) {
       closeEditor();
       return;
     }
-    const nextTasks = state.tasks.map(item => item === task ? { ...task, title } : item);
-    applyTasks(nextTasks, '.edit-task', editError);
+    const tasks = state.tasks.map(item => item === task ? { ...task, title } : item);
+    applyTasks({ ...state, tasks }, '.edit-task', editError);
   });
-  removeButton.addEventListener('click', () => {
-    applyTasks(state.tasks.filter(item => item !== task), '.remove-task');
+  removeButton.addEventListener('click', async () => {
+    if (state.trash.length >= taskStorage.maxTrash) {
+      if (await saveState(state, { checkOnly: true })) {
+        storageMessage.textContent = 'Корзина заполнена. Удалите ненужные записи из корзины и повторите.';
+      }
+      return;
+    }
+
+    const tasks = state.tasks.filter(item => item !== task);
+    const trash = [task, ...state.trash.filter(item => rowKey(item) !== rowKey(task))];
+    if (await applyTasks({ ...state, tasks, trash }, '.remove-task')) {
+      renderTrash();
+      operationStatus.textContent = 'Задача перемещена в корзину.';
+    }
   });
   return row;
 }
@@ -287,12 +355,17 @@ function loadTasks() {
   addButton.disabled = !canEdit;
   copyButton.disabled = !canEdit;
   pasteButton.disabled = !canEdit;
+  trashButton.disabled = !canEdit;
   workspace.hidden = !canEdit;
   storageActions.hidden = canEdit;
   retryButton.textContent = 'Повторить загрузку';
   resetButton.hidden = result.status !== 'corrupt';
   storageMessage.textContent = loadMessages[result.status];
-  if (!canEdit) return null;
+  if (!canEdit) {
+    trashPanel.hidden = true;
+    trashButton.setAttribute('aria-expanded', 'false');
+    return null;
+  }
 
   const oldGroup = selectedGroup;
   if (selectedGroup !== allGroups.value && !groupExists(groupId(selectedGroup))) {
@@ -314,9 +387,11 @@ function loadTasks() {
   }
   renderGroupControls();
   renderTasks();
+  trashError.textContent = '';
+  renderTrash();
   const restoredEditor = restoreEditor(editor, editKey, editTitle);
   updateTransferPanel();
-  return (preview ? confirmImport : null) ?? restoredEditor
+  return (preview ? confirmImport : null) ?? restoredEditor ?? (trashPanel.hidden ? null : trashSearch)
     ?? (transferMode === 'import' ? (importTarget.disabled ? importText : importTarget)
       : transferMode === 'copy' ? copySource : titleInput);
 }
@@ -482,24 +557,44 @@ function importPlan(draft) {
   for (const task of snapshot.tasks) {
     if (!missingIds.has(task.id)) seen.add(task.id);
   }
-  const additions = missing.filter(task => !seen.has(task.id));
-  return { additions, existing: snapshot.tasks.length - missing.length, skipped: missing.length - additions.length };
+  const candidates = missing.filter(task => !seen.has(task.id));
+  const trashIds = new Set(state.trash.filter(task => task.groupId === destination).map(task => task.id));
+  const additions = candidates.filter(task => !trashIds.has(task.id));
+  return {
+    additions,
+    existing: snapshot.tasks.length - missing.length,
+    skipped: missing.length - candidates.length,
+    inTrash: candidates.length - additions.length,
+  };
 }
 
 function renderImportPreview() {
   if (!preview) return;
   const { snapshot, destination } = preview;
-  const { additions, existing, skipped } = importPlan(preview);
+  const { additions, existing, skipped, inTrash } = importPlan(preview);
   byId('preview-source').textContent = snapshot.source;
   byId('preview-target').textContent = groupLabel(destination);
   byId('preview-new').textContent = String(additions.length);
   byId('preview-existing').textContent = String(existing);
+  byId('preview-trash-label').hidden = inTrash === 0;
+  byId('preview-trash').hidden = inTrash === 0;
+  byId('preview-trash').textContent = String(inTrash);
   if (skipped) transferError.textContent = 'Задачи, удалённые в другой вкладке, пропущены: ' + skipped + '.';
 }
 
 retryButton.addEventListener('click', () => {
   loadTasks()?.focus();
 });
+trashButton.addEventListener('click', () => {
+  const opening = trashPanel.hidden;
+  trashPanel.hidden = !opening;
+  trashButton.setAttribute('aria-expanded', String(opening));
+  if (opening) {
+    renderTrash();
+    trashSearch.focus();
+  }
+});
+trashSearch.addEventListener('input', renderTrash);
 resetButton.addEventListener('click', async () => {
   if (!window.confirm('Удалить повреждённые данные и создать пустой список?')) return;
   if (await saveState(taskStorage.empty(), { message: 'Не удалось сбросить повреждённый список. Повторите сброс.' })) {
@@ -631,7 +726,7 @@ confirmImport.addEventListener('click', async () => {
   const draft = preview;
   const { snapshot, destination } = draft;
   if (!groupExists(destination)) return;
-  const { additions: tasks, skipped } = importPlan(draft);
+  const { additions: tasks, skipped, inTrash } = importPlan(draft);
   const hadConfirmFocus = document.activeElement === confirmImport;
   transferError.textContent = '';
   setImportSaving(true);
@@ -655,9 +750,9 @@ confirmImport.addEventListener('click', async () => {
   if (preview === draft) closeTransfer();
   if (snapshot.tasks.length === 0) {
     operationStatus.textContent = 'В снимке группы «' + snapshot.source + '» нет задач.';
-  } else if (skipped) {
+  } else if (skipped || inTrash) {
     operationStatus.textContent = 'Группа «' + name + '». Добавлено задач: ' + tasks.length
-      + '. Пропущено удалённых задач: ' + skipped + '.';
+      + '. Пропущено удалённых задач: ' + (skipped + inTrash) + '.';
   } else {
     operationStatus.textContent = tasks.length > 0
       ? 'Группа «' + name + '». Добавлено задач: ' + tasks.length + '.'

@@ -13,6 +13,11 @@
     <main class="task-panel">
       <header class="page-heading">
         <h1>Список задач</h1>
+        <button class="secondary-button trash-button" id="toggle-trash" type="button" aria-label="Корзина" aria-controls="trash-panel" aria-expanded="false" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>
+          </svg>
+        </button>
         <div class="actions">
           <button class="secondary-button" id="copy-group" type="button" aria-controls="transfer-panel" aria-expanded="false" disabled>Скопировать группу</button>
           <button class="secondary-button" id="paste-list" type="button" aria-controls="transfer-panel" aria-expanded="false" disabled>Вставить список</button>
@@ -25,6 +30,15 @@
         <button class="secondary-button" id="reset-tasks" type="button" hidden>Сбросить список</button>
       </div>
       <p class="operation-status" id="operation-status" role="status"></p>
+
+      <section class="trash-panel" id="trash-panel" aria-labelledby="trash-title" hidden>
+        <h2 id="trash-title">Корзина</h2>
+        <label for="trash-search">Поиск в корзине</label>
+        <input id="trash-search" type="search">
+        <p class="inline-error" id="trash-error" role="alert"></p>
+        <p class="muted" id="trash-empty" role="status"></p>
+        <ul class="task-list__items trash-list" id="trash-items" role="list"></ul>
+      </section>
 
       <div class="workspace" id="workspace" hidden>
         <aside class="groups" aria-label="Группы">
@@ -89,6 +103,7 @@
               <dt>Группа назначения</dt><dd id="preview-target"></dd>
               <dt>Будет добавлено</dt><dd id="preview-new"></dd>
               <dt>Уже есть</dt><dd id="preview-existing"></dd>
+              <dt id="preview-trash-label" hidden>В корзине</dt><dd id="preview-trash" hidden></dd>
             </dl>
             <div class="actions">
               <button class="primary-button" id="confirm-import" type="button">Подтвердить импорт</button>
@@ -131,6 +146,18 @@
           </div>
           <p class="inline-error" role="alert"></p>
         </form>
+      </li>
+    </template>
+    <template id="trash-row-template">
+      <li>
+        <div class="trash-task">
+          <p class="task-list__title"></p>
+          <p class="muted trash-task-detail"></p>
+        </div>
+        <div class="row-actions">
+          <button class="secondary-button restore-task" type="button">Восстановить</button>
+          <button class="secondary-button purge-task" type="button">Удалить навсегда</button>
+        </div>
       </li>
     </template>
   </body>
