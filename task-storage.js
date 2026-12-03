@@ -76,28 +76,34 @@ const taskStorage = (() => {
       return { status: 'unavailable' };
     }
 
-    if (raw === null) return { status: 'ready', state: empty() };
+    if (raw === null) return { status: 'ready', state: empty(), raw };
 
     let stored;
     try {
       stored = JSON.parse(raw);
     } catch {
-      return { status: 'corrupt' };
+      return { status: 'corrupt', raw };
     }
 
     if (Array.isArray(stored) && stored.every(hasTaskFields)) {
       const tasks = stored.map(({ title, completed }) => ({
         id: createId(), groupId: null, title, completed,
       }));
-      return { status: 'ready', state: { ...empty(), tasks }, needsMigration: true };
+      return { status: 'ready', state: { ...empty(), tasks }, needsMigration: true, raw };
     }
 
-    if (isCurrentState(stored)) return { status: 'ready', state: stored };
-    return { status: 'corrupt' };
+    if (isCurrentState(stored)) return { status: 'ready', state: stored, raw };
+    return { status: 'corrupt', raw };
   }
 
-  function write(state) {
-    localStorage.setItem(key, JSON.stringify(state));
+  async function write(state, expected, checkOnly) {
+    if (!navigator.locks?.request) return { status: 'unsupported' };
+    const raw = checkOnly ? expected : JSON.stringify(state);
+    return navigator.locks.request(key, () => {
+      if (localStorage.getItem(key) !== expected) return { status: 'conflict' };
+      if (!checkOnly) localStorage.setItem(key, raw);
+      return { status: 'saved', raw };
+    });
   }
 
   return { empty, read, write, createId, isTaskRecord, maxGroups, validGroupName, nameKey };

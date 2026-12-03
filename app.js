@@ -18,8 +18,10 @@ const emptyHint = document.querySelector('.task-list__empty');
 const filterButtons = document.querySelectorAll('[data-filter]');
 const storageMessage = document.querySelector('.storage-message');
 const storageActions = document.querySelector('.storage-actions');
+const retryButton = byId('retry-load');
 const resetButton = byId('reset-tasks');
 const operationStatus = byId('operation-status');
+const removedDraft = byId('removed-task-draft');
 
 const transferPanel = byId('transfer-panel');
 const transferError = byId('transfer-error');
@@ -46,10 +48,14 @@ const loadMessages = {
 let state = taskStorage.empty();
 let canEdit = false;
 let needsMigration = false;
+let storedRaw;
+let writing = false;
+let mustRefresh = false;
 let selectedGroup = allGroups.value;
 let selectedFilter = 'all';
 let transferMode = null;
 let preview = null;
+let importDraft = null;
 
 function groupChoices() {
   return [...state.groups.map(({ id, name }) => ({ value: id, name })), ungrouped];
@@ -63,6 +69,10 @@ function groupLabel(id) {
   return id === null ? ungrouped.name : state.groups.find(group => group.id === id).name;
 }
 
+function groupExists(id) {
+  return id === null || state.groups.some(group => group.id === id);
+}
+
 function fillOptions(select, choices, value) {
   select.replaceChildren(...choices.map(choice => new Option(choice.name, choice.value)));
   select.value = value;
@@ -72,8 +82,11 @@ function renderGroupControls() {
   const choices = groupChoices();
   const viewChoices = [allGroups, ...choices];
   fillOptions(groupView, viewChoices, selectedGroup);
-  fillOptions(taskGroup, choices, taskGroup.value || ungrouped.value);
+  const taskTarget = taskGroup.options.length ? taskGroup.value : ungrouped.value;
+  fillOptions(taskGroup, [{ value: '', name: 'Выберите группу' }, ...choices],
+    groupExists(groupId(taskTarget)) ? taskTarget : '');
   taskGroupField.hidden = selectedGroup !== allGroups.value;
+  taskGroup.disabled = taskGroupField.hidden;
   currentGroupHeading.hidden = selectedGroup === allGroups.value;
   currentGroupHeading.textContent = currentGroupHeading.hidden ? '' : groupLabel(groupId(selectedGroup));
 
@@ -187,22 +200,29 @@ function createTaskRow(task) {
   removeButton.setAttribute('aria-label', 'Удалить задачу «' + task.title + '»');
 
   function closeEditor() {
+    if (!row.isConnected) {
+      removedDraft.replaceChildren();
+      titleInput.focus();
+      return;
+    }
     editForm.hidden = true;
     editButton.focus();
   }
 
-  function applyTasks(nextTasks, focusSelector, error = storageMessage) {
+  async function applyTasks(nextTasks, focusSelector, error = storageMessage) {
     const position = Array.from(taskRows.querySelectorAll('[data-task-key]')).indexOf(row);
-    if (!saveState({ ...state, tasks: nextTasks }, { error })) return false;
+    if (!await saveState({ ...state, tasks: nextTasks }, { error })) return false;
     renderTasks();
     renderImportPreview();
     restoreRowFocus(task, focusSelector, position);
     return true;
   }
 
-  checkbox.addEventListener('change', () => {
-    const nextTasks = state.tasks.map(item => item === task ? { ...task, completed: checkbox.checked } : item);
-    if (!applyTasks(nextTasks, 'input[type=checkbox]')) checkbox.checked = task.completed;
+  checkbox.addEventListener('change', async () => {
+    const completed = checkbox.checked;
+    checkbox.checked = task.completed;
+    const nextTasks = state.tasks.map(item => item === task ? { ...task, completed } : item);
+    await applyTasks(nextTasks, 'input[type=checkbox]');
   });
   editButton.addEventListener('click', () => {
     const openEditor = taskRows.querySelector('.task-edit:not([hidden])');
@@ -220,7 +240,7 @@ function createTaskRow(task) {
   editForm.addEventListener('submit', event => {
     event.preventDefault();
     const title = editInput.value;
-    if (!title.trim()) return;
+    if (!row.isConnected || !title.trim()) return;
     if (title === task.title) {
       closeEditor();
       return;
@@ -234,10 +254,33 @@ function createTaskRow(task) {
   return row;
 }
 
+function restoreEditor(editor, key, title) {
+  if (!editor) return null;
+  const task = state.tasks.find(item => rowKey(item) === key);
+  if (!task) {
+    editor.querySelector('button[type=submit]').disabled = true;
+    editor.querySelector('.inline-error').textContent = 'Задача удалена. Текст черновика можно скопировать.';
+    removedDraft.replaceChildren(editor);
+    return editor.querySelector('input');
+  }
+
+  const row = Array.from(taskRows.querySelectorAll('[data-task-key]')).find(row => row.dataset.taskKey === key);
+  const form = row.querySelector('.task-edit');
+  const input = form.querySelector('input');
+  form.hidden = false;
+  input.value = title;
+  return input;
+}
+
 function loadTasks() {
+  const editor = taskRows.querySelector('.task-edit:not([hidden])');
+  const editKey = editor?.closest('[data-task-key]').dataset.taskKey;
+  const editTitle = editor?.querySelector('input').value;
   const result = taskStorage.read();
   canEdit = result.status === 'ready';
   state = result.state ?? taskStorage.empty();
+  storedRaw = result.raw;
+  mustRefresh = false;
   needsMigration = Boolean(result.needsMigration);
   titleInput.disabled = !canEdit;
   addButton.disabled = !canEdit;
@@ -245,27 +288,72 @@ function loadTasks() {
   pasteButton.disabled = !canEdit;
   workspace.hidden = !canEdit;
   storageActions.hidden = canEdit;
+  retryButton.textContent = 'Повторить загрузку';
   resetButton.hidden = result.status !== 'corrupt';
   storageMessage.textContent = loadMessages[result.status];
-  if (canEdit) {
-    renderGroupControls();
-    renderTasks();
+  if (!canEdit) return null;
+
+  const oldGroup = selectedGroup;
+  if (selectedGroup !== allGroups.value && !groupExists(groupId(selectedGroup))) {
+    selectedGroup = allGroups.value;
+    taskGroup.value = '';
   }
+  const invalidTarget = preview && !groupExists(preview.destination);
+  if (invalidTarget) {
+    preview = null;
+    importDraft = null;
+  }
+  if (transferMode === 'import' && (invalidTarget || oldGroup !== selectedGroup)) {
+    importTarget.value = '';
+    transferError.textContent = 'Группа назначения больше недоступна. Выберите группу для импорта.';
+  }
+  const editedTask = editor && state.tasks.find(task => rowKey(task) === editKey);
+  if (editedTask && selectedFilter !== 'all' && editedTask.completed !== (selectedFilter === 'done')) {
+    selectFilter('all');
+  }
+  renderGroupControls();
+  renderTasks();
+  const restoredEditor = restoreEditor(editor, editKey, editTitle);
+  updateTransferPanel();
+  return (preview ? confirmImport : null) ?? restoredEditor
+    ?? (transferMode === 'import' ? (importTarget.disabled ? importText : importTarget)
+      : transferMode === 'copy' ? copySource : titleInput);
 }
 
-function saveState(nextState, {
+async function saveState(nextState, {
   error = storageMessage,
   message = 'Не удалось сохранить изменения. Повторите действие.',
+  checkOnly = false,
 } = {}) {
+  if (mustRefresh || writing) return false;
+  writing = true;
   try {
-    taskStorage.write(nextState);
+    const result = await taskStorage.write(nextState, storedRaw, checkOnly);
+    if (result.status === 'conflict') {
+      mustRefresh = true;
+      storageMessage.textContent = 'Список изменился в другой вкладке. Обновите список и повторите действие.';
+      retryButton.textContent = 'Обновить список';
+      storageActions.hidden = false;
+      resetButton.hidden = true;
+      retryButton.focus();
+      return false;
+    }
+    if (result.status === 'unsupported') {
+      error.textContent = 'Без блокировки вкладок сохранение недоступно. Откройте список по HTTPS или на 127.0.0.1 в браузере с поддержкой Web Locks.';
+      return false;
+    }
+    storedRaw = result.raw;
   } catch {
     error.textContent = message;
     return false;
+  } finally {
+    writing = false;
   }
 
-  state = nextState;
-  needsMigration = false;
+  if (!checkOnly) {
+    state = nextState;
+    needsMigration = false;
+  }
   storageMessage.textContent = '';
   error.textContent = '';
   return true;
@@ -313,6 +401,7 @@ function closeTransfer(restoreFocus = true) {
   const trigger = transferMode === 'copy' ? copyButton : pasteButton;
   transferMode = null;
   preview = null;
+  importDraft = null;
   importForm.reset();
   copyForm.reset();
   copySource.value = '';
@@ -335,17 +424,32 @@ function openTransfer(mode) {
 }
 
 async function copyGroup(id) {
+  if (mustRefresh) return;
   operationStatus.textContent = '';
   const error = transferMode === 'copy' ? transferError : storageMessage;
   error.textContent = '';
   const source = groupLabel(id);
   // Persist the IDs assigned on legacy reads before sharing them with another browser.
-  if (needsMigration && !saveState(state, { error, message: 'Не удалось сохранить данные для переноса. Повторите копирование.' })) {
-    return;
-  }
+  const text = groupTransfer.encode(source, state.tasks, id);
+  let migration;
   try {
-    await navigator.clipboard.writeText(groupTransfer.encode(source, state.tasks, id));
+    if (needsMigration) {
+      migration = saveState(state, { error, message: 'Не удалось сохранить данные для переноса. Повторите копирование.' });
+    }
+    if (migration && typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+      // Start the clipboard request during the click, but release no text until migration succeeds.
+      const data = migration.then(saved => {
+        if (!saved) throw new Error('Migration failed');
+        return new Blob([text], { type: 'text/plain' });
+      });
+      data.catch(() => {});
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': data })]);
+    } else {
+      if (migration && !await migration) return;
+      await navigator.clipboard.writeText(text);
+    }
   } catch {
+    if (migration && !await migration) return;
     error.textContent = 'Не удалось скопировать группу. Проверьте доступ к буферу обмена и повторите.';
     return;
   }
@@ -354,25 +458,36 @@ async function copyGroup(id) {
   operationStatus.textContent = 'Скопирована группа «' + source + '».';
 }
 
+function importPlan(draft) {
+  const { snapshot, destination, seen } = draft;
+  const missing = groupTransfer.additions(snapshot, state.tasks, destination);
+  const missingIds = new Set(missing.map(task => task.id));
+  // Keep the IDs already present in this destination for the lifetime of the pasted draft.
+  for (const task of snapshot.tasks) {
+    if (!missingIds.has(task.id)) seen.add(task.id);
+  }
+  const additions = missing.filter(task => !seen.has(task.id));
+  return { additions, existing: snapshot.tasks.length - missing.length, skipped: missing.length - additions.length };
+}
+
 function renderImportPreview() {
   if (!preview) return;
   const { snapshot, destination } = preview;
-  const additions = groupTransfer.additions(snapshot, state.tasks, destination);
+  const { additions, existing, skipped } = importPlan(preview);
   byId('preview-source').textContent = snapshot.source;
   byId('preview-target').textContent = groupLabel(destination);
   byId('preview-new').textContent = String(additions.length);
-  byId('preview-existing').textContent = String(snapshot.tasks.length - additions.length);
+  byId('preview-existing').textContent = String(existing);
+  if (skipped) transferError.textContent = 'Задачи, удалённые в другой вкладке, пропущены: ' + skipped + '.';
 }
 
-byId('retry-load').addEventListener('click', () => {
-  loadTasks();
-  if (canEdit) titleInput.focus();
+retryButton.addEventListener('click', () => {
+  loadTasks()?.focus();
 });
-resetButton.addEventListener('click', () => {
+resetButton.addEventListener('click', async () => {
   if (!window.confirm('Удалить повреждённые данные и создать пустой список?')) return;
-  if (saveState(taskStorage.empty(), { message: 'Не удалось сбросить повреждённый список. Повторите сброс.' })) {
-    loadTasks();
-    if (canEdit) titleInput.focus();
+  if (await saveState(taskStorage.empty(), { message: 'Не удалось сбросить повреждённый список. Повторите сброс.' })) {
+    loadTasks()?.focus();
   }
 });
 
@@ -395,7 +510,7 @@ groupButtons.addEventListener('focusout', moveGroupFocus);
 groupView.addEventListener('focusout', moveGroupFocus);
 newGroupButton.addEventListener('click', () => showGroupForm(groupForm.hidden));
 byId('cancel-group').addEventListener('click', () => showGroupForm(false));
-groupForm.addEventListener('submit', event => {
+groupForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!canEdit || state.groups.length >= taskStorage.maxGroups) return;
 
@@ -410,7 +525,7 @@ groupForm.addEventListener('submit', event => {
   }
 
   const group = { id: taskStorage.createId(), name };
-  if (!saveState({ ...state, groups: [...state.groups, group] }, { error: groupError })) return;
+  if (!await saveState({ ...state, groups: [...state.groups, group] }, { error: groupError })) return;
 
   groupForm.reset();
   showGroupForm(false, false);
@@ -424,20 +539,25 @@ for (const button of filterButtons) {
     renderTasks();
   });
 }
-taskForm.addEventListener('submit', event => {
+taskForm.addEventListener('submit', async event => {
   event.preventDefault();
   const title = titleInput.value;
   if (!canEdit || !title.trim()) return;
 
   const destination = selectedGroup === allGroups.value ? taskGroup.value : selectedGroup;
+  if (!destination) {
+    taskGroup.focus();
+    storageMessage.textContent = 'Выберите группу для новой задачи.';
+    return;
+  }
   const task = { id: taskStorage.createId(), groupId: groupId(destination), title, completed: false };
-  if (saveState({ ...state, tasks: [...state.tasks, task] })) {
+  if (await saveState({ ...state, tasks: [...state.tasks, task] })) {
     if (selectedFilter === 'done') selectFilter('all');
     renderTasks();
     renderImportPreview();
-    titleInput.value = '';
+    if (titleInput.value === title) titleInput.value = '';
   }
-  titleInput.focus();
+  if (!mustRefresh) titleInput.focus();
 });
 
 copyButton.addEventListener('click', () => {
@@ -466,7 +586,8 @@ importText.addEventListener('input', () => { transferError.textContent = ''; });
 importForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!canEdit) return;
-  const snapshot = groupTransfer.decode(importText.value);
+  const text = importText.value;
+  const snapshot = groupTransfer.decode(text);
   if (!snapshot) {
     transferError.textContent = 'Текст не похож на снимок группы. Скопируйте группу и вставьте снимок целиком.';
     importText.focus();
@@ -474,8 +595,12 @@ importForm.addEventListener('submit', event => {
   }
   const target = selectedGroup === allGroups.value ? importTarget.value : selectedGroup;
   if (!target) return;
+  const destination = groupId(target);
   transferError.textContent = '';
-  preview = { snapshot, destination: groupId(target) };
+  if (importDraft?.text !== text || importDraft.destination !== destination) {
+    importDraft = { text, snapshot, destination, seen: new Set() };
+  }
+  preview = importDraft;
   updateTransferPanel();
   byId('back-to-paste').focus();
 });
@@ -485,20 +610,26 @@ byId('back-to-paste').addEventListener('click', () => {
   updateTransferPanel();
   importText.focus();
 });
-confirmImport.addEventListener('click', () => {
+confirmImport.addEventListener('click', async () => {
   if (!canEdit || !preview) return;
-  const { snapshot, destination } = preview;
-  const tasks = groupTransfer.additions(snapshot, state.tasks, destination);
-  if (tasks.length > 0 && !saveState({ ...state, tasks: [...state.tasks, ...tasks] }, {
+  const draft = preview;
+  const { snapshot, destination } = draft;
+  if (!groupExists(destination)) return;
+  const { additions: tasks, skipped } = importPlan(draft);
+  if (!await saveState({ ...state, tasks: [...state.tasks, ...tasks] }, {
     error: transferError,
     message: 'Не удалось сохранить импорт. Повторите подтверждение.',
+    checkOnly: tasks.length === 0,
   })) return;
 
   const name = groupLabel(destination);
   if (tasks.length > 0) renderTasks();
-  closeTransfer();
+  if (preview === draft) closeTransfer();
   if (snapshot.tasks.length === 0) {
     operationStatus.textContent = 'В снимке группы «' + snapshot.source + '» нет задач.';
+  } else if (skipped) {
+    operationStatus.textContent = 'Группа «' + name + '». Добавлено задач: ' + tasks.length
+      + '. Пропущено удалённых задач: ' + skipped + '.';
   } else {
     operationStatus.textContent = tasks.length > 0
       ? 'Группа «' + name + '». Добавлено задач: ' + tasks.length + '.'
