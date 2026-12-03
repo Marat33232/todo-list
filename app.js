@@ -377,6 +377,22 @@ resetButton.addEventListener('click', () => {
 });
 
 groupView.addEventListener('change', () => selectGroup(groupView.value));
+// Match the group controls' breakpoint in styles.css.
+const mobileGroupLayout = window.matchMedia('(max-width: 40rem)');
+function moveGroupFocus(event) {
+  const isMobile = mobileGroupLayout.matches;
+  const fromSelect = event.currentTarget === groupView;
+  if (event.relatedTarget || fromSelect === isMobile) return;
+
+  // The hidden control blurs before the browser finishes clearing focus.
+  queueMicrotask(() => {
+    if (document.activeElement !== document.body || mobileGroupLayout.matches !== isMobile) return;
+    const visibleControl = isMobile ? groupView : groupButtons.querySelector('[aria-pressed=true]');
+    visibleControl?.focus();
+  });
+}
+groupButtons.addEventListener('focusout', moveGroupFocus);
+groupView.addEventListener('focusout', moveGroupFocus);
 newGroupButton.addEventListener('click', () => showGroupForm(groupForm.hidden));
 byId('cancel-group').addEventListener('click', () => showGroupForm(false));
 groupForm.addEventListener('submit', event => {
