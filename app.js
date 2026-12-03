@@ -56,6 +56,7 @@ let selectedFilter = 'all';
 let transferMode = null;
 let preview = null;
 let importDraft = null;
+let importSaving = false;
 
 function groupChoices() {
   return [...state.groups.map(({ id, name }) => ({ value: id, name })), ungrouped];
@@ -423,33 +424,48 @@ function openTransfer(mode) {
   }
 }
 
+function setImportSaving(saving) {
+  importSaving = saving;
+  for (const control of [
+    copyButton, pasteButton, groupView,
+    ...groupButtons.querySelectorAll('button'),
+    ...previewPanel.querySelectorAll('button'),
+  ]) {
+    control.disabled = saving;
+  }
+  confirmImport.textContent = saving ? 'Сохраняем…' : 'Подтвердить импорт';
+}
+
 async function copyGroup(id) {
-  if (mustRefresh) return;
+  if (mustRefresh || writing) return;
   operationStatus.textContent = '';
   const error = transferMode === 'copy' ? transferError : storageMessage;
   error.textContent = '';
   const source = groupLabel(id);
-  // Persist the IDs assigned on legacy reads before sharing them with another browser.
   const text = groupTransfer.encode(source, state.tasks, id);
-  let migration;
+  // Persist IDs on legacy reads. For all other lists, check freshness without rewriting.
+  const checked = saveState(state, {
+    error,
+    checkOnly: !needsMigration,
+    message: needsMigration
+      ? 'Не удалось сохранить данные для переноса. Повторите копирование.'
+      : 'Не удалось проверить актуальность списка. Повторите копирование.',
+  });
   try {
-    if (needsMigration) {
-      migration = saveState(state, { error, message: 'Не удалось сохранить данные для переноса. Повторите копирование.' });
-    }
-    if (migration && typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
-      // Start the clipboard request during the click, but release no text until migration succeeds.
-      const data = migration.then(saved => {
-        if (!saved) throw new Error('Migration failed');
+    if (typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+      // Start the clipboard request during the click, but release no text until the check succeeds.
+      const data = checked.then(fresh => {
+        if (!fresh) throw new Error('Copy check failed');
         return new Blob([text], { type: 'text/plain' });
       });
       data.catch(() => {});
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': data })]);
     } else {
-      if (migration && !await migration) return;
+      if (!await checked) return;
       await navigator.clipboard.writeText(text);
     }
   } catch {
-    if (migration && !await migration) return;
+    if (!await checked) return;
     error.textContent = 'Не удалось скопировать группу. Проверьте доступ к буферу обмена и повторите.';
     return;
   }
@@ -611,16 +627,28 @@ byId('back-to-paste').addEventListener('click', () => {
   importText.focus();
 });
 confirmImport.addEventListener('click', async () => {
-  if (!canEdit || !preview) return;
+  if (!canEdit || !preview || importSaving || writing || mustRefresh) return;
   const draft = preview;
   const { snapshot, destination } = draft;
   if (!groupExists(destination)) return;
   const { additions: tasks, skipped } = importPlan(draft);
-  if (!await saveState({ ...state, tasks: [...state.tasks, ...tasks] }, {
-    error: transferError,
-    message: 'Не удалось сохранить импорт. Повторите подтверждение.',
-    checkOnly: tasks.length === 0,
-  })) return;
+  const hadConfirmFocus = document.activeElement === confirmImport;
+  transferError.textContent = '';
+  setImportSaving(true);
+  let saved;
+  try {
+    saved = await saveState({ ...state, tasks: [...state.tasks, ...tasks] }, {
+      error: transferError,
+      message: 'Не удалось сохранить импорт. Повторите подтверждение.',
+      checkOnly: tasks.length === 0,
+    });
+  } finally {
+    setImportSaving(false);
+  }
+  if (!saved) {
+    if (hadConfirmFocus && document.activeElement === document.body) confirmImport.focus();
+    return;
+  }
 
   const name = groupLabel(destination);
   if (tasks.length > 0) renderTasks();
