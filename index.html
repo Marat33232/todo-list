@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Список задач</title>
     <link rel="stylesheet" href="styles.css">
+    <script src="task-storage.js" defer></script>
+    <script src="app.js" defer></script>
   </head>
   <body>
     <main class="task-panel">
@@ -14,13 +16,19 @@
         <label for="task-title">Название задачи</label>
         <div class="task-form__controls">
           <input id="task-title" type="text">
-          <button type="button">Добавить</button>
+          <button type="submit">Добавить</button>
         </div>
       </form>
 
+      <p class="storage-message" role="alert"></p>
+      <div class="storage-actions" hidden>
+        <button class="secondary-button" id="retry-load" type="button">Повторить загрузку</button>
+        <button class="secondary-button" id="reset-tasks" type="button" hidden>Сбросить список</button>
+      </div>
+
       <section class="task-list" aria-label="Задачи">
         <ul class="task-list__items" role="list"></ul>
-        <p>Пока задач нет. Введите название первой задачи.</p>
+        <p class="task-list__empty">Пока задач нет. Введите название первой задачи.</p>
       </section>
     </main>
   </body>
