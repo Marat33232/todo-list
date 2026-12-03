@@ -6,30 +6,131 @@
     <title>Список задач</title>
     <link rel="stylesheet" href="styles.css">
     <script src="task-storage.js" defer></script>
+    <script src="group-transfer.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
     <main class="task-panel">
-      <h1>Список задач</h1>
-
-      <form class="task-form">
-        <label for="task-title">Название задачи</label>
-        <div class="task-form__controls">
-          <input id="task-title" type="text">
-          <button type="submit">Добавить</button>
+      <header class="page-heading">
+        <h1>Список задач</h1>
+        <div class="actions">
+          <button class="secondary-button" id="copy-group" type="button" aria-controls="transfer-panel" aria-expanded="false" disabled>Скопировать группу</button>
+          <button class="secondary-button" id="paste-list" type="button" aria-controls="transfer-panel" aria-expanded="false" disabled>Вставить список</button>
         </div>
-      </form>
+      </header>
 
       <p class="storage-message" role="alert"></p>
       <div class="storage-actions" hidden>
         <button class="secondary-button" id="retry-load" type="button">Повторить загрузку</button>
         <button class="secondary-button" id="reset-tasks" type="button" hidden>Сбросить список</button>
       </div>
+      <p class="operation-status" id="operation-status" role="status"></p>
 
-      <section class="task-list" aria-label="Задачи">
-        <ul class="task-list__items" role="list"></ul>
-        <p class="task-list__empty">Пока задач нет. Введите название первой задачи.</p>
-      </section>
+      <div class="workspace" id="workspace" hidden>
+        <aside class="groups" aria-label="Группы">
+          <div class="group-heading">
+            <h2>Группы</h2>
+            <span class="muted" id="group-count"></span>
+          </div>
+          <div class="group-buttons" id="group-buttons" role="group" aria-label="Показать задачи по группам"></div>
+          <label class="sr-only" for="group-view">Показать задачи группы</label>
+          <select id="group-view"></select>
+          <button class="secondary-button" id="new-group" type="button" aria-controls="group-form" aria-expanded="false">+ Новая группа</button>
+          <form id="group-form" hidden>
+            <label for="group-name">Название группы</label>
+            <input id="group-name" type="text" required>
+            <div class="actions">
+              <button class="primary-button" type="submit">Создать</button>
+              <button class="secondary-button" id="cancel-group" type="button">Отмена</button>
+            </div>
+            <p class="inline-error" id="group-error" role="alert"></p>
+          </form>
+        </aside>
+
+        <form class="task-form">
+          <div>
+            <label for="task-title">Название задачи</label>
+            <input id="task-title" type="text">
+          </div>
+          <div id="task-group-field">
+            <label for="task-group">Группа</label>
+            <select id="task-group"></select>
+          </div>
+          <button class="primary-button" type="submit">Добавить</button>
+        </form>
+
+        <section class="transfer-panel" id="transfer-panel" aria-labelledby="transfer-title" hidden>
+          <h2 id="transfer-title"></h2>
+          <form id="copy-form" hidden>
+            <label for="copy-source">Группа-источник</label>
+            <select id="copy-source" required></select>
+            <div class="actions">
+              <button class="primary-button" type="submit">Скопировать группу</button>
+              <button class="secondary-button" id="cancel-copy" type="button">Отмена</button>
+            </div>
+          </form>
+          <form id="import-form" hidden>
+            <p class="muted">Перенесите задачи и их отметки из другого браузера или телефона. Аккаунт не нужен.</p>
+            <div id="import-target-field">
+              <label for="import-target">Группа назначения</label>
+              <select id="import-target" required></select>
+            </div>
+            <p class="muted" id="import-target-note" hidden></p>
+            <label for="import-text">Текст снимка</label>
+            <textarea id="import-text" rows="5" spellcheck="false" required></textarea>
+            <div class="actions">
+              <button class="primary-button" type="submit">Предпросмотр</button>
+              <button class="secondary-button" id="cancel-import" type="button">Отмена</button>
+            </div>
+          </form>
+          <div id="import-preview" hidden>
+            <dl class="import-summary">
+              <dt>Группа-источник</dt><dd id="preview-source"></dd>
+              <dt>Группа назначения</dt><dd id="preview-target"></dd>
+              <dt>Будет добавлено</dt><dd id="preview-new"></dd>
+              <dt>Уже есть</dt><dd id="preview-existing"></dd>
+            </dl>
+            <div class="actions">
+              <button class="primary-button" id="confirm-import" type="button">Подтвердить импорт</button>
+              <button class="secondary-button" id="back-to-paste" type="button">Назад</button>
+              <button class="secondary-button" id="cancel-preview" type="button">Отмена</button>
+            </div>
+          </div>
+          <p class="inline-error" id="transfer-error" role="alert"></p>
+        </section>
+
+        <section class="task-list" aria-label="Задачи">
+          <h2 class="current-group-heading" id="current-group-heading" hidden></h2>
+          <div class="filters" role="group" aria-label="Статус задач">
+            <button type="button" data-filter="all" aria-pressed="true">Все</button>
+            <button type="button" data-filter="active" aria-pressed="false">Активные</button>
+            <button type="button" data-filter="done" aria-pressed="false">Выполненные</button>
+          </div>
+          <div id="task-rows"></div>
+          <p class="task-list__empty">Пока задач нет. Введите название первой задачи.</p>
+        </section>
+      </div>
     </main>
+
+    <template id="task-row-template">
+      <li>
+        <label class="task-list__label">
+          <input type="checkbox">
+          <span class="task-list__title"></span>
+        </label>
+        <div class="row-actions">
+          <button class="secondary-button edit-task" type="button">Изменить</button>
+          <button class="secondary-button remove-task" type="button">Удалить</button>
+        </div>
+        <form class="task-edit" hidden>
+          <label>Новое название <input type="text" required></label>
+          <div class="actions">
+            <button class="primary-button" type="submit">Сохранить</button>
+            <button class="secondary-button" type="button">Отмена</button>
+          </div>
+          <p class="inline-error" role="alert"></p>
+        </form>
+      </li>
+    </template>
   </body>
 </html>
